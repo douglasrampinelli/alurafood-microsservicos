@@ -68,11 +68,22 @@ Caminhos relativos ao serviço. Pelo gateway, acrescente `/pagamentos-ms` antes 
 
 ## Cadastro e confirmação são etapas distintas
 
-No cadastro, o controlador publica o objeto de pagamento na exchange `pagamentos.ex` do RabbitMQ e devolve HTTP 201 com a URL do recurso. A mensagem indica a criação do pagamento. Para confirmar, use a operação PATCH em um registro de teste.
+No cadastro, o serviço salva o pagamento com status `CRIADO`. O controlador publica o objeto na exchange do tipo fanout `pagamentos.ex` do RabbitMQ e devolve HTTP 201 com a URL do recurso. A mensagem indica a criação do pagamento. Para confirmar, use a operação PATCH em um registro de teste.
+
+O RabbitMQ distribui a mensagem às filas vinculadas à exchange. Inicie os consumidores antes de criar o pagamento de teste.
+
+| Consumidor | Fila | Configuração |
+| --- | --- | --- |
+| Pedidos | `pagamentos.detalhes-pedido` | [PedidoAMQPConfiguration](pedidos/src/main/java/br/com/alurafood/pedidos/amqp/PedidoAMQPConfiguration.java) |
+| Avaliação | `pagamentos.detalhes-avaliacao` | [AvaliacaoAMQPConfiguration](avaliacao/avaliacao/src/main/java/br/com/alurafood/avaliacao/avaliacao/amqp/AvaliacaoAMQPConfiguration.java) |
+
+A fila de avaliação aponta para a exchange de mensagens mortas `pagamentos.dlx`, com a fila `pagamentos.detalhes-avaliacao-dlq`.
+
+Na confirmação, o [PagamentoService](pagamentos/src/main/java/br/com/alurafood/pagamentos/service/PagamentoService.java) grava `CONFIRMADO` e chama `PUT /pedidos/{id}/pago` via [PedidoClient](pagamentos/src/main/java/br/com/alurafood/pagamentos/http/PedidoClient.java). Nesse caminho, o ID da URL é o **do pedido**. Se a integração falhar e o fallback for acionado, ele grava `CONFIRMADO_SEM_INTEGRACAO` no pagamento existente.
 
 O [PagamentoController](pagamentos/src/main/java/br/com/alurafood/pagamentos/controller/PagamentoController.java) associa a confirmação ao circuit breaker `atualizaPedido`. A configuração define uma janela de três chamadas, mínimo de duas chamadas e espera de 50 segundos no estado aberto. O método de contingência é `pagamentoAutorizadoComIntegracaoPendente`.
 
-Em um ambiente descartável, compare a confirmação de dois pagamentos de teste, um com pedidos disponível e outro com o serviço parado. Verifique o estado gravado e os logs antes de repetir qualquer chamada. Uma resposta da API de pagamentos, sozinha, não comprova a atualização do pedido.
+Em um ambiente descartável, compare a confirmação de dois pagamentos de teste, um com pedidos disponível e outro com o serviço parado. Verifique o estado em `GET /pagamentos` e os logs antes de repetir qualquer chamada. A consulta por ID também depende de pedidos para obter os itens. Uma resposta da API de pagamentos, sozinha, não comprova a atualização do pedido.
 
 ## Testes
 
